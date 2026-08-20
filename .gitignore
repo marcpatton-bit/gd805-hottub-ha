@@ -1,0 +1,14 @@
+# ESPHome secrets & build artefacts — never commit these
+secrets.yaml
+.esphome/
+*.bin
+
+# Editor / OS cruft
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Logic-analyser captures can be large — keep them out unless deliberately added
+*.sr

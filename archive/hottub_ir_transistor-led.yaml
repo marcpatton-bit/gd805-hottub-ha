@@ -1,0 +1,146 @@
+# =============================================================================
+#  HOT TUB IR CONTROL  —  ESPHome config for ESP32
+# =============================================================================
+#  Purpose: replay the tub's IR remote codes electrically onto the panel's
+#  IR line, exposing each function as a Home Assistant button.
+#
+#  WIRING (open-collector into the cable's IR pin):
+#    ESP32 GPIO  --[ 1k ]--> base of NPN (e.g. BC547 / 2N3904 / S8050)
+#    NPN emitter --> GND (shared with the tub's low-voltage GND — essential)
+#    NPN collector --> the cable's IR pin
+#  The transistor pulls the IR line LOW for a "mark". The panel's own IR
+#  receiver output idles HIGH and pulls LOW on a mark, so this matches its
+#  behaviour and the two can coexist. Do NOT drive the IR pin directly from
+#  the GPIO — open-collector only, so nothing fights the receiver.
+#
+#  IMPORTANT — carrier: the IR pin is the DEMODULATED signal (no 38 kHz).
+#  So we transmit the raw envelope with carrier_duty_percent: 0% (carrier off).
+#
+#  POLARITY: with the transistor inverting (GPIO high => line low), set
+#  inverted: true on the pin below. If a captured button does nothing, the
+#  first thing to try is flipping this. See notes at the bottom.
+# =============================================================================
+
+esphome:
+  name: hottub-ir
+  friendly_name: Hot Tub IR
+
+esp32:
+  board: esp32dev          # change to your specific board if different
+  framework:
+    type: arduino
+
+logger:
+api:
+  encryption:
+    key: !secret hottub_api_key      # put a key in secrets.yaml (or remove block)
+ota:
+  - platform: esphome
+    password: !secret hottub_ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "Hottub-IR Fallback"
+    password: !secret hottub_ap_password
+
+# -----------------------------------------------------------------------------
+#  IR TRANSMITTER
+# -----------------------------------------------------------------------------
+#  GPIO25 chosen arbitrarily — any free output-capable pin is fine.
+#  inverted: true accounts for the NPN inverting the logic (see header).
+remote_transmitter:
+  pin:
+    number: GPIO25
+    inverted: true
+  carrier_duty_percent: 100%   # must be >=1%; carrier is actually disabled
+                               # per-transmission via carrier_frequency: 0Hz
+                               # in each button below, so this value is moot
+
+# -----------------------------------------------------------------------------
+#  BUTTONS  — one per tub function
+# -----------------------------------------------------------------------------
+#  We send the RAW envelope arrays captured from the remote. Using raw (not
+#  NEC codes) sidesteps the "UNKNOWN 34-bit" decode issue entirely: these are
+#  the exact mark/space timings, so they replay faithfully regardless of what
+#  the protocol technically is.
+#
+#  NOTE: the captured arrays are the demodulated timings straight from the
+#  receiver, so they inject correctly on the IR pin. Only ONE full frame is
+#  sent per press — the NEC "repeat" heartbeats are deliberately omitted, as
+#  the tub only needs one frame to register a keypress.
+
+button:
+  - platform: template
+    name: "Power"
+    id: btn_power
+    on_press:
+      - remote_transmitter.transmit_raw:
+          carrier_frequency: 0Hz
+          code: [8970, -4510, 554, -606, 506, -632, 532, -586, 552, -1728, 534, -604, 534, -606, 532, -586, 556, -584, 554, -1728, 532, -1728, 534, -1704, 558, -606, 532, -1728, 534, -1726, 532, -1710, 554, -1706, 554, -606, 532, -1708, 554, -606, 532, -608, 560, -578, 532, -606, 532, -1730, 534, -604, 534, -1706, 580, -578, 532, -1730, 534, -1726, 532, -1706, 532, -1750, 536, -604, 532, -1708, 552]
+
+  - platform: template
+    name: "Heater"
+    id: btn_heater
+    on_press:
+      - remote_transmitter.transmit_raw:
+          carrier_frequency: 0Hz
+          code: [8964, -4538, 502, -640, 502, -638, 474, -664, 474, -1792, 502, -636, 476, -664, 500, -640, 474, -666, 502, -1760, 498, -1764, 500, -1764, 502, -636, 502, -1760, 502, -1760, 502, -1762, 502, -1762, 500, -642, 502, -1760, 472, -1786, 504, -1762, 500, -640, 498, -640, 502, -1760, 502, -638, 498, -1764, 498, -620, 546, -614, 502, -638, 500, -1760, 502, -1740, 522, -642, 500, -1762, 502]
+
+  - platform: template
+    name: "Circulation Pump"
+    id: btn_circ
+    on_press:
+      - remote_transmitter.transmit_raw:
+          carrier_frequency: 0Hz
+          code: [8930, -4554, 520, -672, 496, -620, 466, -676, 498, -1768, 470, -726, 412, -752, 414, -650, 470, -754, 412, -1748, 490, -1826, 470, -1824, 414, -728, 392, -1848, 444, -1850, 440, -1800, 444, -1802, 464, -1804, 458, -1828, 470, -700, 438, -654, 464, -1824, 444, -672, 444, -726, 442, -726, 390, -724, 416, -726, 442, -1880, 388, -1826, 450, -664, 444, -1852, 440, -1828, 440, -1826, 416]
+
+  - platform: template
+    name: "Light"
+    id: btn_light
+    on_press:
+      - remote_transmitter.transmit_raw:
+          carrier_frequency: 0Hz
+          code: [8936, -4596, 446, -670, 466, -672, 466, -700, 438, -1798, 488, -700, 390, -724, 442, -722, 442, -674, 440, -1794, 494, -1766, 470, -1796, 466, -724, 414, -1794, 470, -1818, 470, -1768, 450, -1838, 442, -1794, 442, -1820, 496, -1768, 468, -692, 446, -1816, 442, -698, 444, -724, 440, -672, 442, -720, 442, -674, 370, -794, 418, -1820, 444, -694, 418, -1850, 438, -1794, 440, -1824, 466]
+
+  - platform: template
+    name: "Bubbles / Air Jets"
+    id: btn_bubbles
+    on_press:
+      - remote_transmitter.transmit_raw:
+          carrier_frequency: 0Hz
+          code: [8956, -4544, 500, -666, 472, -668, 468, -670, 472, -1768, 494, -668, 446, -694, 442, -698, 444, -694, 472, -1790, 474, -1760, 496, -1770, 494, -666, 446, -1816, 446, -1790, 498, -1788, 474, -1788, 472, -1790, 474, -1790, 446, -1816, 446, -1792, 472, -1818, 470, -668, 446, -694, 470, -668, 444, -670, 524, -616, 494, -666, 474, -668, 444, -692, 448, -1792, 498, -1790, 470, -1792, 444]
+
+  - platform: template
+    name: "Bottom Jets"
+    id: btn_jets
+    on_press:
+      - remote_transmitter.transmit_raw:
+          carrier_frequency: 0Hz
+          code: [8938, -4566, 474, -668, 470, -668, 472, -672, 440, -1818, 444, -694, 468, -670, 444, -698, 442, -718, 448, -1790, 472, -1790, 472, -1790, 444, -692, 470, -1792, 446, -1792, 468, -1816, 472, -1792, 446, -694, 474, -1766, 494, -1790, 446, -1818, 442, -1818, 474, -666, 444, -1794, 468, -692, 472, -1792, 470, -670, 446, -692, 448, -694, 468, -668, 472, -1792, 444, -694, 474, -1788, 474]
+
+# =============================================================================
+#  TROUBLESHOOTING NOTES
+# =============================================================================
+#  1. NOTHING HAPPENS on a button press:
+#       - First try flipping `inverted:` on the remote_transmitter pin
+#         (true <-> false). Wrong polarity = the panel sees an inverted,
+#         meaningless signal.
+#       - Confirm shared ground between ESP32 and the tub's LV GND.
+#       - Confirm the transistor is wired open-collector (collector to IR pin,
+#         emitter to GND), not driving the line high.
+#
+#  2. POWER works but others don't (or vice versa):
+#       - Unlikely with raw arrays, but if so, re-capture the stubborn button;
+#         a truncated capture is the usual cause.
+#
+#  3. Button registers twice / toggles back:
+#       - The tub may be seeing the frame plus a reflected repeat. Add a short
+#         cooldown, or confirm only one frame is in the array (it is, here).
+#
+#  4. Want to verify injection without the tub reacting:
+#       - Temporarily point a phone camera at the ORIGINAL remote to confirm
+#         it still emits, and scope/logic-analyse the IR pin while pressing an
+#         ESPHome button to confirm the envelope appears on the line.
+# =============================================================================

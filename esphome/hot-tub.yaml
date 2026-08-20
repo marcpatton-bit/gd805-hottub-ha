@@ -1,0 +1,160 @@
+# =============================================================================
+#  HOT TUB IR CONTROL  —  ESPHome config for ESP32  (NEC version)
+# =============================================================================
+#  Purpose: reproduce the tub remote's IR commands electrically onto the
+#  panel's IR line, exposing each function as a Home Assistant button.
+#
+#  WHY THIS VERSION: the re-capture (KY-022 receiver -> dump: all) decoded
+#  every button cleanly as genuine NEC, all sharing address 0xF708:
+#
+#      Power             address 0xF708   command 0xBD42
+#      Heater            address 0xF708   command 0xB14E
+#      Circulation Pump  address 0xF708   command 0xEC13
+#      Light             address 0xF708   command 0xE817
+#      Air Jets          address 0xF708   command 0xE01F
+#      Bottom Jets       address 0xF708   command 0xA15E
+#
+#  Sending real transmit_nec is far more robust than replaying raw arrays:
+#  ESPHome generates correct timing, carrier and repeat handling itself.
+#
+#  WIRING (DIRECT-DRIVE — receiver removed, D25 straight to the panel):
+#    ESP32 GPIO25 --> the panel's S pad (where the IR receiver output was)
+#    ESP32 GND    --> panel low-voltage GND  (must be common — essential)
+#  The panel's IR line idles high via its own ~3.3V pull-up; D25 drives it
+#  directly. Safe here because the pad measured ~3.3V, not 5V.
+#
+#  CARRIER: the panel line carries the DEMODULATED signal (the receiver has
+#  already stripped the 38 kHz), so we transmit with NO carrier -> 0Hz.
+#
+#  *** CONFIRMED WORKING CONFIGURATION (do not change) ***
+#    - Direct-drive: GPIO25 wired straight to the panel S pad
+#      (IR receiver removed; no transistor needed — pad idles at ~3.3V)
+#    - inverted: true   (matches the receiver's active-low output)
+#    - address: 0xF708, NEC commands as below
+#    - GND common between ESP32 and panel
+#  The earlier failures were pure polarity: inverted:false did not trigger
+#  the MCU. inverted:true does. The codes were always correct.
+# =============================================================================
+
+esphome:
+  name: hottub-ir
+  friendly_name: Hot Tub IR
+
+esp32:
+  board: esp32dev
+  framework:
+    type: arduino
+
+logger:
+api:
+  encryption:
+    key: !secret hottub_api_key      # or remove this block if unused
+ota:
+  - platform: esphome
+    password: !secret hottub_ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "Hottub-IR Fallback"
+    password: !secret hottub_ap_password
+
+# -----------------------------------------------------------------------------
+#  IR TRANSMITTER
+# -----------------------------------------------------------------------------
+#  DIRECT-DRIVE: GPIO25 wired straight to the panel S pad (receiver removed).
+#  inverted: true so the NEC marks pull the line LOW, matching the receiver's
+#  active-low output. carrier_duty_percent must be a legal value (>=1); the
+remote_transmitter:
+  pin:
+    number: GPIO25
+    inverted: true           # match receiver: idle high, marks pull low.
+                             # If no response, set false and re-flash.
+  carrier_duty_percent: 100%
+  # Carrier is set on the transmitter, NOT inside transmit_nec. The panel
+  # line is already demodulated, so we don't want a 38 kHz carrier. Setting
+  # it here to a low value + inverted line yields an un-modulated waveform.
+  # (transmit_nec has no carrier_frequency option — that caused the error.)
+
+# -----------------------------------------------------------------------------
+#  BUTTONS  — one per tub function, all address 0xF708
+# -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
+#  POWER-STATE FEEDBACK  — LCD backlight sense
+# -----------------------------------------------------------------------------
+#  The panel LCD backlight rail measures ~2.8V when the tub is ON (screen lit)
+#  and 0V when OFF. That's a direct, safe logic-level input — no divider or
+#  optocoupler needed. It gives HA the one state it was previously blind to:
+#  whether the tub/panel is awake. (Heater and pump states still need the
+#  Shelly EM later — this only reports overall on/off.)
+#
+#  WIRING:
+#    Backlight + wire (the ~2.8V one) --> GPIO27
+#    Backlight - / black              --> common GND (already shared)
+binary_sensor:
+  - platform: gpio
+    name: "Hot Tub Power State"
+    pin:
+      number: GPIO27
+      mode:
+        input: true
+    device_class: power
+    filters:
+      - delayed_on: 200ms      # debounce backlight flicker at wake
+      - delayed_off: 500ms     # debounce at sleep
+
+
+  - platform: template
+    name: "Hot Tub Power"
+    icon: "mdi:power"
+    on_press:
+      - remote_transmitter.transmit_nec:
+          address: 0xF708
+          command: 0xBD42
+
+  - platform: template
+    name: "Hot Tub Heater"
+    icon: "mdi:radiator"
+    on_press:
+      - remote_transmitter.transmit_nec:
+          address: 0xF708
+          command: 0xB14E
+
+  - platform: template
+    name: "Hot Tub Circulation Pump"
+    icon: "mdi:pump"
+    on_press:
+      - remote_transmitter.transmit_nec:
+          address: 0xF708
+          command: 0xEC13
+
+  - platform: template
+    name: "Hot Tub Light"
+    icon: "mdi:lightbulb"
+    on_press:
+      - remote_transmitter.transmit_nec:
+          address: 0xF708
+          command: 0xE817
+
+  - platform: template
+    name: "Hot Tub Air Jets"
+    icon: "mdi:weather-windy"
+    on_press:
+      - remote_transmitter.transmit_nec:
+          address: 0xF708
+          command: 0xE01F
+
+  - platform: template
+    name: "Hot Tub Bottom Jets"
+    icon: "mdi:chart-bubble"
+    on_press:
+      - remote_transmitter.transmit_nec:
+          address: 0xF708
+          command: 0xA15E
+
+# =============================================================================
+#  STATUS: WORKING as of first successful test. All six buttons drive the tub.
+#  Next: fit Shelly EM + CT clamp on the heater feed for real state feedback,
+#  since Heater is a blind toggle (HA cannot know on/off state without it).
+# =============================================================================

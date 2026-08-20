@@ -1,0 +1,101 @@
+# =============================================================================
+#  HOT TUB STATE FROM POWER DRAW  —  Home Assistant template sensors
+# =============================================================================
+#  Goes in configuration.yaml (or a !include'd package). Reads the Shelly EM
+#  power reading and infers what the tub is doing from the wattage.
+#
+#  ADJUST THESE to your tub's real figures. Nameplate values from your setup:
+#     Heater      ~3000 W
+#     Each pump   ~2250 W  (three pumps)
+#  Measure the ACTUAL steps once the EM is in — real draw always differs a bit
+#  from the label (heaters run a little under, motors surge on start). The
+#  thresholds below are deliberately loose to tolerate that.
+#
+#  Replace  sensor.hottub_power  with your Shelly EM power entity id.
+# =============================================================================
+
+template:
+  - sensor:
+      # ---- Clean, rounded power figure to work from --------------------------
+      - name: "Hot Tub Power"
+        unique_id: hottub_power_clean
+        unit_of_measurement: "W"
+        device_class: power
+        state_class: measurement
+        state: >
+          {{ states('sensor.hottub_power') | float(0) | round(0) }}
+
+  - binary_sensor:
+      # ---- Heater on?  (~3 kW step) -----------------------------------------
+      #  Heater is the biggest single clean step. If total draw includes the
+      #  3 kW heater band we call it on. Using a window avoids false triggers
+      #  from a pump alone.
+      - name: "Hot Tub Heater"
+        unique_id: hottub_heater_on
+        device_class: heat
+        state: >
+          {% set p = states('sensor.hottub_power') | float(0) %}
+          {# Heater contributes ~3000 W. Detect by "is there a 3 kW-ish       #}
+          {# component present". Simple approach: heater on if draw is high    #}
+          {# enough that it can't be explained by pumps alone at this moment.  #}
+          {# Tune the 2600 threshold after measuring real steps.               #}
+          {{ p > 2600 }}
+
+      # ---- Any pump running?  (rough, refine after measuring) ---------------
+      - name: "Hot Tub Pump Running"
+        unique_id: hottub_pump_running
+        device_class: running
+        state: >
+          {% set p = states('sensor.hottub_power') | float(0) %}
+          {{ p > 300 and p < 2600 or p > 3300 }}
+
+  - sensor:
+      # ---- Human-readable state label ---------------------------------------
+      #  A single friendly string for dashboards / logbook. Bands are
+      #  illustrative — set them from your measured combinations. Example
+      #  measured steps you might see:
+      #     ~0 W        : idle
+      #     ~2250 W     : one pump
+      #     ~3000 W     : heater
+      #     ~5250 W     : heater + one pump
+      #     ~4500 W     : two pumps  ... etc.
+      - name: "Hot Tub State"
+        unique_id: hottub_state_label
+        state: >
+          {% set p = states('sensor.hottub_power') | float(0) %}
+          {% if p < 150 %}Idle
+          {% elif p < 2600 %}Pump
+          {% elif p < 3300 %}Heating
+          {% elif p < 5600 %}Heating + Pump
+          {% else %}High Load
+          {% endif %}
+
+# =============================================================================
+#  CLIMATE ENTITY (optional, add once heater feedback is trusted)
+# =============================================================================
+#  Because "Heater" is a single TOGGLE code (same IR frame turns it on and
+#  off), Home Assistant cannot know the current heat state from the button
+#  alone — it must read it back from power. That's exactly what the
+#  binary_sensor above provides. A generic_thermostat or a simple
+#  template climate can then use:
+#     - current_temperature : your existing water temp sensor
+#     - heater state         : binary_sensor.hot_tub_heater (feedback)
+#     - the Heater button    : to toggle
+#
+#  Suggested approach: start WITHOUT a climate entity. Use the Heater button +
+#  the Heater binary_sensor on a dashboard, confirm they always agree, THEN
+#  wrap them in a climate entity. Toggle-based heaters get out of sync easily,
+#  so proving the feedback is reliable first saves a lot of frustration.
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+#  CALIBRATION CHECKLIST (do this once the Shelly EM is fitted)
+# ---------------------------------------------------------------------------
+#  1. Everything off  -> note idle W (should be near 0, maybe a few W standby)
+#  2. Heater only     -> note W  (set heater threshold ~200 W below this)
+#  3. One pump only    -> note W
+#  4. Heater + pump    -> note W  (confirms they add cleanly)
+#  5. Update the bands above with your real numbers.
+#  Tip: watch sensor.hottub_power live in Developer Tools > States while you
+#  press each function, and write the steps down.
+# ---------------------------------------------------------------------------
